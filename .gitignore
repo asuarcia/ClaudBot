@@ -54,3 +54,6 @@ __pycache__/
 
 # per-project chat memory (machine-specific paths)
 .claudbot/projects/
+
+# remote screen: noVNC checkout, logs, generated task files
+.claudbot/remote/

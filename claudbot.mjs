@@ -254,6 +254,10 @@ function cmdHelp() {
     tunnel             VS Code tunnel: state + heartbeat log
     tunnel watchdog    Heartbeat every 30 min that restarts a dropped tunnel
       uninstall        Stop the heartbeat (the tunnel stays on)
+    remote             See this desktop from any browser: status + private link
+    remote on / off    Start / stop the screen tunnel (off also pauses autostart)
+    remote autostart   Keep it up: at logon + a 10-min heartbeat
+      uninstall        Stop doing that
     forge doctor       CAD: what's installed and what each backend can do
     forge make "..."   Model a part from a description, then gate and render it
     forge check <stl>  Run the printability gates on a mesh
@@ -1266,6 +1270,10 @@ async function main() {
     case "tunnel":
       if (rest[0] === "watchdog") return runScript("tunnel/watchdog.mjs", rest[1] ? rest.slice(1) : ["install"]);
       return runScript("tunnel/watchdog.mjs", rest.length ? rest : ["status"]);
+
+    // Private remote screen: TightVNC (loopback) → noVNC → owner-only dev tunnel.
+    case "remote":
+      return runScript("remote/remote.mjs", rest.length ? rest : ["status"]);
     case "sync":     return cmdSync(rest);
     // CAD for the printer. `forge doctor` reports what is installed; the rest
     // model, gate, preview and slice. Deliberately no print verb.
