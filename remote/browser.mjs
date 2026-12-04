@@ -599,11 +599,26 @@ const PAGE = String.raw`<!DOCTYPE html>
 
 // ─── serve ───────────────────────────────────────────────────────────────────
 
+// Any web page can open a WebSocket to localhost, and the browser would hand it
+// this one — logins and all. So: the Host must be loopback (or the VS Code /
+// devtunnels forward), which defeats DNS rebinding, and the Origin must be this
+// same page, which defeats every other site.
+const OK_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$|^[a-z0-9-]+\.[a-z0-9-]+\.devtunnels\.ms$/i;
+
+function trusted(req, { needOrigin }) {
+  const host = String(req.headers.host ?? "");
+  if (!OK_HOST.test(host)) return false;
+  const origin = req.headers.origin;
+  if (!origin) return !needOrigin;
+  try { return new URL(origin).host.toLowerCase() === host.toLowerCase(); } catch { return false; }
+}
+
 async function serve() {
   const browser = new Browser();
   await browser.launch();
 
   const server = http.createServer((req, res) => {
+    if (!trusted(req, { needOrigin: false })) { res.writeHead(403); res.end(); return; }
     const p = new URL(req.url, "http://x").pathname;
     if (p === "/" || p === "/index.html") {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
@@ -614,10 +629,17 @@ async function serve() {
     } else { res.writeHead(404); res.end(); }
   });
   server.on("upgrade", (req, socket) => {
+    // Before anything else: a refused peer that resets would otherwise crash the server.
+    socket.on("error", () => {});
     if (!new URL(req.url, "http://x").pathname.endsWith("/ws")) { socket.destroy(); return; }
+    if (!trusted(req, { needOrigin: true })) {
+      log(`refused websocket from origin=${req.headers.origin ?? "-"} host=${req.headers.host ?? "-"}`);
+      socket.end("HTTP/1.1 403 Forbidden\r\n\r\n"); return;
+    }
     const ws = wsAccept(req, socket);
     if (ws) browser.connect(ws);
   });
+  server.on("clientError", (_e, socket) => socket.destroy());
   await new Promise((res, rej) => { server.once("error", rej); server.listen(PORT, "127.0.0.1", res); });
   writeFileSync(PIDFILE, String(process.pid));
   log(`up — http://localhost:${PORT}`);
