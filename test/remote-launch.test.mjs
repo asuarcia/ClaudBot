@@ -33,8 +33,7 @@ test("parseRun reports the failure line", () => {
 });
 
 test("appendedSince survives the log being trimmed mid-run", () => {
-  const buf = Buffer.from(["old line", "2026-12-04T15:47:41.084Z up — https://x-6080.use2.devtunnels.ms/vnc.html", ""].join("
-"));
+  const buf = Buffer.from(["old line", "2026-12-04T15:47:41.084Z up — https://x-6080.use2.devtunnels.ms/vnc.html", ""].join("\n"));
   assert.equal(parseRun(appendedSince(10, buf)).ok, true);          // normal: offset inside the file
   assert.equal(parseRun(appendedSince(999_999, buf)).ok, true);     // trimmed: offset past the end
   assert.equal(appendedSince(buf.length, buf), "");                 // nothing appended
