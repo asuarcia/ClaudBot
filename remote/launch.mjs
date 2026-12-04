@@ -41,6 +41,16 @@ export function parseRun(appended) {
 
 const logSize = () => (existsSync(LOG) ? statSync(LOG).size : 0);
 
+/**
+ * What the run appended. remote.mjs trims its log past 256 KB by rewriting it
+ * smaller, so if a trim lands mid-run the old offset is past the new end, and
+ * the run's lines sit at the tail instead. Fall back to the tail in that case.
+ */
+export function appendedSince(before, buf = existsSync(LOG) ? readFileSync(LOG) : Buffer.alloc(0)) {
+  if (buf.length >= before) return buf.subarray(before).toString("utf8");
+  return buf.subarray(Math.max(0, buf.length - 4096)).toString("utf8");
+}
+
 /** Bring the tunnel up (idempotent) and resolve to { ok, url } or { ok:false, error }. */
 export function launchVnc({ timeoutMs = 120_000 } = {}) {
   const before = logSize();
@@ -53,9 +63,7 @@ export function launchVnc({ timeoutMs = 120_000 } = {}) {
     child.on("error", (e) => { clearTimeout(timer); resolve({ ok: false, error: e.message }); });
     child.on("exit", () => {
       clearTimeout(timer);
-      let appended = "";
-      try { appended = readFileSync(LOG).subarray(before).toString("utf8"); } catch { /* log missing */ }
-      resolve(parseRun(appended));
+      resolve(parseRun(appendedSince(before)));
     });
   });
 }

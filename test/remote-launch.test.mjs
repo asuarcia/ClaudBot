@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isVncWakePhrase, parseRun } from "../remote/launch.mjs";
+import { isVncWakePhrase, parseRun, appendedSince } from "../remote/launch.mjs";
 
 test("wake phrases trigger", () => {
   for (const t of ["launch vnc", "Launch VNC", "start vnc", "open the vnc", "vnc", "/vnc",
@@ -30,4 +30,12 @@ test("parseRun reports the failure line", () => {
   assert.equal(r.ok, false);
   assert.match(r.error, /TightVNC service is Stopped/);
   assert.equal(parseRun("").ok, false);
+});
+
+test("appendedSince survives the log being trimmed mid-run", () => {
+  const buf = Buffer.from(["old line", "2026-12-04T15:47:41.084Z up — https://x-6080.use2.devtunnels.ms/vnc.html", ""].join("
+"));
+  assert.equal(parseRun(appendedSince(10, buf)).ok, true);          // normal: offset inside the file
+  assert.equal(parseRun(appendedSince(999_999, buf)).ok, true);     // trimmed: offset past the end
+  assert.equal(appendedSince(buf.length, buf), "");                 // nothing appended
 });
