@@ -329,6 +329,7 @@ function cmdOn() {
   }
   const child = spawn(process.execPath, [path.join(ROOT, "screen.mjs"), "watch"], {
     detached: true,
+    windowsHide: true,
     stdio: "ignore",
     env: process.env,
   });

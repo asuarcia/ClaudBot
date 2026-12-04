@@ -453,7 +453,7 @@ function openBrowser(url) {
     const [cmd, args] = process.platform === "win32" ? ["cmd", ["/c", "start", "", url]]
       : process.platform === "darwin" ? ["open", [url]]
       : ["xdg-open", [url]];
-    spawn(cmd, args, { detached: true, stdio: "ignore" }).unref();
+    spawn(cmd, args, { detached: true, stdio: "ignore", windowsHide: true }).unref();
   } catch { /* nothing sensible to do from a click handler */ }
 }
 

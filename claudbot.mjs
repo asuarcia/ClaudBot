@@ -127,7 +127,7 @@ function openBrowser(url) {
     const [cmd, args] = process.platform === "win32" ? ["cmd", ["/c", "start", "", url]]
       : process.platform === "darwin" ? ["open", [url]]
       : ["xdg-open", [url]];
-    spawn(cmd, args, { detached: true, stdio: "ignore" }).unref();
+    spawn(cmd, args, { detached: true, stdio: "ignore", windowsHide: true }).unref();
   } catch { /* the URL is printed by the server anyway */ }
 }
 
@@ -539,7 +539,7 @@ function spawnMemoryIndexer({ graceMs } = {}) {
   try {
     const args = [path.join(ROOT, "memory.mjs"), "index"];
     if (graceMs !== undefined) args.push("--grace", String(graceMs));
-    spawn(process.execPath, args, { detached: true, stdio: "ignore", env: process.env }).unref();
+    spawn(process.execPath, args, { detached: true, stdio: "ignore", windowsHide: true, env: process.env }).unref();
   } catch { /* indexing is best-effort */ }
 }
 
@@ -548,7 +548,7 @@ function spawnMemoryIndexer({ graceMs } = {}) {
 function spawnNightSync() {
   try {
     spawn(process.execPath, [path.join(ROOT, "night-sync.mjs")], {
-      detached: true, stdio: "ignore", env: process.env,
+      detached: true, stdio: "ignore", windowsHide: true, env: process.env,
     }).unref();
   } catch { /* sync is best-effort */ }
 }

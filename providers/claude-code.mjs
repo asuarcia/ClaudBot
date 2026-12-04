@@ -150,6 +150,7 @@ export class ClaudeCodeProvider {
       const child = spawn(claudeBin(), args, {
         cwd: this.#cwd,
         stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
         // Same redirect the interactive path uses: CLAUDE_CONFIG_DIR keeps auth
         // and transcripts on the portable drive rather than the host's home.
         env: { ...process.env, ...portableEnv() },
