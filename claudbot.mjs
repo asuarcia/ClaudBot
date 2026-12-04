@@ -258,6 +258,8 @@ function cmdHelp() {
     remote on / off    Start / stop the screen tunnel (off also pauses autostart)
     remote autostart   Keep it up: at logon + a 10-min heartbeat
       uninstall        Stop doing that
+    browser            A browser running on this PC, used from another machine's tab
+    browser on / off   Start / stop it (localhost:4810 — forward it over the VS Code tunnel)
     forge doctor       CAD: what's installed and what each backend can do
     forge make "..."   Model a part from a description, then gate and render it
     forge check <stl>  Run the printability gates on a mesh
@@ -1274,6 +1276,9 @@ async function main() {
     // Private remote screen: TightVNC (loopback) → noVNC → owner-only dev tunnel.
     case "remote":
       return runScript("remote/remote.mjs", rest.length ? rest : ["status"]);
+    // Headless Chrome on this PC, viewport streamed to a page on loopback :4810.
+    case "browser":
+      return runScript("remote/browser.mjs", rest.length ? rest : ["status"]);
     case "sync":     return cmdSync(rest);
     // CAD for the printer. `forge doctor` reports what is installed; the rest
     // model, gate, preview and slice. Deliberately no print verb.
