@@ -37,6 +37,7 @@ import {
 } from "./providers/gateway.mjs";
 import { ClaudeCodeProvider } from "./providers/claude-code.mjs";
 import * as agents from "./providers/agents.mjs";
+import { isVncWakePhrase, launchVnc, copyToClipboard } from "./remote/launch.mjs";
 
 const ROOT          = path.dirname(fileURLToPath(import.meta.url));
 const CLAUDBOT_ROOT = path.join(ROOT, ".claudbot");
@@ -484,6 +485,7 @@ export async function runOrchestrator({ cwd = CLAUDBOT_ROOT, mode = "full" } = {
     ${C.cyan}/model [id]${C.reset}          show or switch the orchestrator model
     ${C.cyan}/models [filter]${C.reset}     list what the gateway can serve
     ${C.cyan}/cost${C.reset}                what claude_code has spent this session
+    ${C.cyan}launch vnc${C.reset}           bring up the remote screen and print its private link
     ${C.cyan}/verbose${C.reset}             toggle showing the model's reasoning
     ${C.cyan}/reset${C.reset}               clear the conversation and claude_code's session
     ${C.cyan}/exit${C.reset}                quit
@@ -510,6 +512,29 @@ export async function runOrchestrator({ cwd = CLAUDBOT_ROOT, mode = "full" } = {
       }
 
       if (text === "/help") { help(); return prompt(); }
+
+      // Wake phrase: handled locally — no model turn, no tokens.
+      if (isVncWakePhrase(text)) {
+        const stop = spinner(`${C.dim}bringing up the remote screen${C.reset}`);
+        const r = await launchVnc();
+        stop();
+        if (r.ok) {
+          const copied = copyToClipboard(r.url);
+          console.log(`
+  ${C.green}●${C.reset} ${C.bold}Remote screen is up${C.reset}
+
+    ${C.cyan}${C.bold}${r.url}${C.reset}
+
+  ${C.dim}owner-only (GitHub login as you)${copied ? " · link copied to clipboard" : ""}${C.reset}
+`);
+        } else {
+          console.log(`
+  ${C.yellow}⚠${C.reset} Remote screen didn't come up — ${r.error}
+  ${C.dim}details: claudbot remote status${C.reset}
+`);
+        }
+        return prompt();
+      }
 
       if (text === "/agents") {
         console.log(`\n${roster ? roster.split("\n").map((l) => "  " + l).join("\n") : "  (none)"}\n`);
