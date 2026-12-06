@@ -4,15 +4,21 @@ Rainmeter desktop widgets for Claudbot. Full documentation: [`docs/widgets.md`](
 
 ```
 bridge.mjs              data pump — polls, writes .claudbot/widgets/*.txt, handles click actions
+native.ps1              Windows helper: Apple Music session + blurred wallpaper (run by the bridge)
+cpu-temp/               optional admin setup for the CPU temperature
 install.mjs             copies skins into Rainmeter and generates paths.inc for this machine
 autostart.mjs           logon task that brings Rainmeter + the feed back after a reboot
 pidfile.mjs             one-feed-at-a-time guard shared by the bridge and the supervisor
 skins/Claudbot/
   @Resources/
-    common.inc          shared palette and type — edit to restyle all four at once
+    common.inc          shared palette and type — edit to restyle them all at once
+    glass.inc           the frosted card every skin draws first
+    cmd.lua             Music button clicks -> music.cmd
     paths.inc           GENERATED at install time, gitignored, never commit
   Status/Status.ini     service status, agent usage, CLI launchers
-  PostIt/PostIt.ini     sticky note — self-contained, no bridge needed
+  System/System.ini     CPU, GPU and memory rings with temperatures
+  Music/Music.ini       Apple Music now playing, with controls
+  PostIt/PostIt.ini     notes — self-contained, no bridge needed; install keeps the text
   Stocks/Stocks.ini     three-symbol Finnhub watchlist
   Todo/Todo.ini         organizer tasks, synced with Notion
 ```

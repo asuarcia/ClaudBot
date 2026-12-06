@@ -10,7 +10,7 @@
  * Two modes:
  *
  *   node widgets/bridge.mjs --watch
- *       Poll loop. Writes status.txt / stocks.txt / todo.txt into
+ *       Poll loop. Writes status / stocks / todo / system / music .txt into
  *       .claudbot/widgets/ on a cadence. This is what `claudbot widgets` runs.
  *
  *   node widgets/bridge.mjs action <verb> [args…]
@@ -28,8 +28,9 @@
 
 import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync, statSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
-import { spawn } from "node:child_process";
+import { spawn, execFile } from "node:child_process";
 import { appDir } from "../portable/paths.mjs";
 import { livePid, claimPidFile } from "./pidfile.mjs";
 
@@ -308,11 +309,55 @@ async function finnhubQuote(symbol) {
   return { price: q.c, change: q.d ?? 0, pct: q.dp ?? 0, prevClose: q.pc };
 }
 
+// The sparkline box in Stocks.ini. Rainmeter can't evaluate formulas inside a
+// Path, so the finished path is sent as text.
+const SPARK_W = 84, SPARK_H = 30;
+const NO_LINE = "0,0 | LineTo 0,0";
+
+/** Today's prices as a Rainmeter path: the line, and the same line closed along the bottom. */
+export function sparkPaths(times, closes, start, end) {
+  const pts = times.map((t, i) => [t, closes[i]]).filter(([, c]) => Number.isFinite(c));
+  if (pts.length < 2 || !(end > start)) return [NO_LINE, NO_LINE];
+  const values = pts.map(([, c]) => c);
+  const lo = Math.min(...values), span = (Math.max(...values) - lo) || 1;
+  const xy = pts.map(([t, c]) => {
+    const x = Math.min(1, Math.max(0, (t - start) / (end - start))) * SPARK_W;
+    return `${x.toFixed(1)},${(1 + (1 - (c - lo) / span) * (SPARK_H - 2)).toFixed(1)}`;
+  });
+  const x0 = xy[0].split(",")[0], x1 = xy.at(-1).split(",")[0];
+  return [
+    xy.join(" | LineTo "),
+    `${x0},${SPARK_H} | LineTo ${xy.join(" | LineTo ")} | LineTo ${x1},${SPARK_H} | ClosePath 1`,
+  ];
+}
+
+/**
+ * Company name and intraday line. Finnhub's free tier has no candles, so this is
+ * Yahoo's unofficial chart endpoint: decoration only. If it goes away the widget
+ * loses its sparklines and keeps its prices.
+ */
+async function chart(symbol) {
+  const j = await getJSON(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=5m&range=1d`, 6000);
+  const r = j?.chart?.result?.[0];
+  if (!r) return null;
+  const { start, end } = r.meta?.currentTradingPeriod?.regular ?? {};
+  // Before the open, "current" is today while the data is still the last session.
+  const t = r.timestamp ?? [];
+  const [from, to] = t.length && (t[0] < start || t[0] >= end) ? [t[0], t.at(-1)] : [start, end];
+  return {
+    name: r.meta?.shortName ?? r.meta?.longName ?? "",
+    paths: sparkPaths(t, r.indicators?.quote?.[0]?.close ?? [], from, to),
+  };
+}
+
+const charts = new Map(); // last good chart per symbol, so one failed fetch doesn't blank a line
+
 /**
  * Line order:
  *   1 market state (live|closed|nokey|error)
  *   2 market label
- *   then per symbol: symbol, price, change text, direction (up|down|flat)
+ *   then per symbol: symbol, company, price, change text, direction (up|down|flat),
+ *                    sparkline path, sparkline fill path
  *   last: updated
  */
 async function buildStocks() {
@@ -322,7 +367,7 @@ async function buildStocks() {
     return {
       fields: [
         "nokey", "no API key",
-        ...symbols.flatMap((s) => [s, "—", "no key", "flat"]),
+        ...symbols.flatMap((s) => [s, "no API key", "—", "", "flat", NO_LINE, NO_LINE]),
         clock(),
       ],
       debug: { error: "FINNHUB_API_KEY not set", symbols },
@@ -330,19 +375,26 @@ async function buildStocks() {
   }
 
   const quotes = await Promise.all(symbols.map((s) => finnhubQuote(s).catch(() => null)));
+  await Promise.all(symbols.map(async (s) => {
+    const c = await chart(s).catch(() => null);
+    if (c) charts.set(s, c);
+  }));
   const open = marketOpen();
   const anyOk = quotes.some(Boolean);
 
   const rows = symbols.flatMap((sym, i) => {
     const q = quotes[i];
-    if (!q) return [sym, "—", "unavailable", "flat"];
+    const { name = "", paths = [NO_LINE, NO_LINE] } = charts.get(sym) ?? {};
+    if (!q) return [sym, name || "unavailable", "—", "", "flat", ...paths];
     const dir = q.change > 0 ? "up" : q.change < 0 ? "down" : "flat";
     const sign = q.change > 0 ? "+" : "";
     return [
       sym,
-      q.price.toFixed(2),
-      `${sign}${q.change.toFixed(2)}  ${sign}${q.pct.toFixed(2)}%`,
+      name,
+      q.price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+      `${sign}${q.pct.toFixed(2)}%`.replace("-", "−"),
       dir,
+      ...paths,
     ];
   });
 
@@ -423,6 +475,98 @@ async function buildTodo() {
   };
 }
 
+// ─── widget: system ──────────────────────────────────────────────────────────
+
+/**
+ * CPU load and RAM come from Rainmeter itself; this covers what it can't read.
+ *
+ * GPU: nvidia-smi ships with the driver and takes ~70ms.
+ * CPU temperature: Windows has no unprivileged way to read it on Ryzen, so an
+ * optional admin task (widgets/cpu-temp/setup.ps1) leaves it in a file. Without
+ * that, or if the file goes stale, the widget shows a dash rather than a guess.
+ *
+ * Line order: 1 gpu % · 2 gpu °C · 3 gpu label · 4 cpu °C · 5 cpu label
+ * (the numbers drive colour, the labels are what's shown)
+ */
+const CPU_TEMP = path.join(process.env.ProgramFiles ?? "C:\\Program Files", "Claudbot Sensors", "cpu-temp.txt");
+
+function cpuTemp() {
+  try {
+    if (Date.now() - statSync(CPU_TEMP).mtimeMs > 20_000) return null;
+    const t = Number(readFileSync(CPU_TEMP, "utf8").trim());
+    return t > 0 && t < 150 ? t : null;
+  } catch { return null; }
+}
+
+function gpuStats() {
+  return new Promise((resolve) => {
+    execFile("nvidia-smi", ["--query-gpu=utilization.gpu,temperature.gpu", "--format=csv,noheader,nounits"],
+      { windowsHide: true, timeout: 4000 }, (err, out) => {
+        const [load, temp] = String(out ?? "").split(/\r?\n/)[0].split(",").map((v) => parseFloat(v));
+        resolve(err || !Number.isFinite(load) ? null : { load, temp: Number.isFinite(temp) ? temp : null });
+      });
+  });
+}
+
+const degrees = (t) => (t == null ? "—" : `${Math.round(t)}°C`);
+
+async function buildSystem() {
+  const gpu = await gpuStats();
+  const cpu = cpuTemp();
+  return {
+    fields: [gpu?.load ?? 0, Math.round(gpu?.temp ?? 0), degrees(gpu?.temp), Math.round(cpu ?? 0), degrees(cpu)],
+    debug: { gpu, cpu },
+  };
+}
+
+// ─── widget: music ───────────────────────────────────────────────────────────
+
+const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+/**
+ * Line order: 1 state (playing|paused|off) · 2 title · 3 artist · 4 artwork file ·
+ *             5 progress 0-1 · 6 elapsed · 7 remaining
+ */
+export function musicFields(m) {
+  if (!m || m.state === "off") return ["off", "Not Playing", "Apple Music", "", 0, "", ""];
+  // Apple Music for Windows reports "Artist — Album" in the artist field.
+  const artist = String(m.artist ?? "").split(" — ")[0];
+  const timed = m.len > 0;
+  return [
+    m.state, m.title, artist, m.art ?? "",
+    timed ? (m.pos / m.len).toFixed(4) : 0,
+    timed ? mmss(m.pos) : "", timed ? `−${mmss(m.len - m.pos)}` : "",
+  ];
+}
+
+/** Keep widgets/native.ps1 running and write music.txt whenever it has news. */
+function startNative() {
+  if (process.platform !== "win32") return;
+  writeWidget("music", musicFields(null));
+  const child = spawn("powershell.exe", [
+    "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+    "-File", path.join(ROOT, "widgets", "native.ps1"), "-OutDir", OUT_DIR, "-ParentPid", String(process.pid),
+    ...(process.env.CLAUDBOT_MUSIC_APP ? ["-AppMatch", process.env.CLAUDBOT_MUSIC_APP] : []),
+  ], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+  let buf = "";
+  child.stdout.setEncoding("utf8").on("data", (d) => {
+    buf += d;
+    const lines = buf.split(/\r?\n/);
+    buf = lines.pop();
+    for (const line of lines) {
+      try { writeWidget("music", musicFields(JSON.parse(line))); }
+      catch (err) { console.error(`[widgets] music: ${err.message}`); }
+    }
+  });
+  child.stderr.setEncoding("utf8").on("data", (d) => console.error(`[widgets] native: ${d.trim()}`));
+  child.on("error", (err) => console.error(`[widgets] native: ${err.message}`));
+  child.on("exit", (code) => {
+    console.error(`[widgets] native helper exited (${code}), restarting in 30s`);
+    setTimeout(startNative, 30_000);
+  });
+  process.on("exit", () => child.kill());
+}
+
 // ─── refresh ─────────────────────────────────────────────────────────────────
 
 const DEBUG = process.argv.includes("--debug");
@@ -432,6 +576,7 @@ async function refresh(which) {
     status: buildStatus,
     stocks: buildStocks,
     todo:   buildTodo,
+    system: buildSystem,
   };
   const names = which ? [which] : Object.keys(jobs);
   await Promise.all(names.map(async (name) => {
@@ -555,6 +700,7 @@ async function runAction(verb, args) {
 const num = (v, d) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : d);
 
 const INTERVALS = {
+  system: num(process.env.CLAUDBOT_WIDGETS_SYSTEM_S, 2) * 1000,
   status: num(process.env.CLAUDBOT_WIDGETS_STATUS_S, 30) * 1000,
   todo:   num(process.env.CLAUDBOT_WIDGETS_TODO_S, 30) * 1000,
   // Stocks are the only network cost. 60s while the market moves is ~5% of the
@@ -582,8 +728,10 @@ async function watch() {
   console.log(`[widgets] finnhub ${FINNHUB_KEY ? "configured" : "NOT configured (stocks will show 'no key')"}`);
   console.log(`[widgets] notion  ${process.env.NOTION_API_KEY && NOTION_DB ? "configured" : "NOT configured (todo is local-only)"}`);
 
+  startNative();
   await refresh();
 
+  setInterval(() => refresh("system"), INTERVALS.system);
   setInterval(() => refresh("status"), INTERVALS.status);
   setInterval(() => refresh("todo"), INTERVALS.todo);
 
@@ -600,13 +748,16 @@ async function watch() {
 }
 
 const argv = process.argv.slice(2);
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
-if (argv[0] === "action") {
+if (!isMain) {
+  // imported by a test
+} else if (argv[0] === "action") {
   await runAction(argv[1], argv.slice(2));
 } else if (argv.includes("--once")) {
   mkdirSync(OUT_DIR, { recursive: true });
   await refresh();
-  console.log(`[widgets] wrote status.txt, stocks.txt, todo.txt to ${OUT_DIR}`);
+  console.log(`[widgets] wrote status, stocks, todo and system .txt to ${OUT_DIR}`);
 } else {
   await watch();
 }

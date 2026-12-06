@@ -21,6 +21,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { fileURLToPath } from "node:url";
 import { appDir } from "../portable/paths.mjs";
 
 const ROOT     = appDir();
@@ -71,6 +72,49 @@ function skinsRoot() {
   const found = candidates.find(existsSync);
   if (found) return { dir: found, source: "guessed (Rainmeter not yet run)" };
   return { dir: candidates.at(-1), source: "assumed (Rainmeter not installed)" };
+}
+
+/**
+ * What the user typed or picked lives in the installed skin's own [Variables]
+ * (!WriteKeyValue), so a plain copy over it would erase their note.
+ */
+const USER_VARS = {
+  "PostIt.ini": ["NoteTint", "Line1", "Line2", "Line3", "Line4", "Line5"],
+  "Clock.ini": ["Fmt", "Size", "Weight"],
+};
+
+const readSkin = (file) => {
+  const buf = readFileSync(file);
+  return buf[0] === 0xff && buf[1] === 0xfe ? buf.subarray(2).toString("utf16le") : buf.toString("utf8").replace(/^\uFEFF/, "");
+};
+const normal = (text) => text.replace(/\r\n/g, "\n").trimEnd();
+
+/** New skin text with the installed copy's user-set variables carried over. */
+export function keepUserVars(name, fresh, installed) {
+  for (const key of USER_VARS[name] ?? []) {
+    const line = new RegExp(`^${key}=(.*?)\\r?$`, "m");
+    const old = installed.match(line);
+    if (old) fresh = fresh.replace(line, () => `${key}=${old[1]}`);
+  }
+  return fresh;
+}
+
+/** Copy skins, skipping any that wouldn't change and never a stale paths.inc. */
+function copySkins(from, to) {
+  mkdirSync(to, { recursive: true });
+  for (const entry of readdirSync(from, { withFileTypes: true })) {
+    const src = path.join(from, entry.name), dst = path.join(to, entry.name);
+    if (entry.isDirectory()) { copySkins(src, dst); continue; }
+    if (entry.name === "paths.inc") continue; // another machine's directories
+    if (!/\.(ini|inc)$/i.test(entry.name)) { cpSync(src, dst); continue; }
+    let text = readSkin(src);
+    if (existsSync(dst)) {
+      const installed = readSkin(dst);
+      text = keepUserVars(entry.name, text, installed);
+      if (normal(text) === normal(installed)) continue;
+    }
+    writeFileSync(dst, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, "utf16le")]));
+  }
 }
 
 /**
@@ -143,17 +187,11 @@ function main() {
 
   mkdirSync(path.join(dest, "@Resources"), { recursive: true });
 
-  // Copy the skins but never the generated paths.inc from a previous install —
-  // it's regenerated below, and copying a stale one from source would be a
-  // silent way to point a fresh machine at another machine's directories.
-  cpSync(SRC, dest, {
-    recursive: true,
-    filter: (src) => path.basename(src) !== "paths.inc",
-  });
+  copySkins(SRC, dest);
 
   // Generate before converting so paths.inc gets the same UTF-16 treatment.
   generatePathsInc(dest);
-  toUtf16(dest);
+  toUtf16(path.join(dest, "@Resources"));
 
   mkdirSync(DATA_DIR, { recursive: true });
 
@@ -175,9 +213,9 @@ function main() {
   } else {
     console.log("");
     console.log("[widgets] Next: right-click the Rainmeter tray icon > Refresh all,");
-    console.log("[widgets]       then load Claudbot > Status / PostIt / Stocks / Todo.");
+    console.log("[widgets]       then load Claudbot > Stocks / System / Music / PostIt / Status / Todo.");
     console.log("[widgets]       Start the data feed with:  claudbot widgets");
   }
 }
 
-main();
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();

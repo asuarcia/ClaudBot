@@ -1,7 +1,8 @@
 # Desktop widgets
 
-Four Rainmeter widgets that put Claudbot on the Windows desktop: a status and
-launcher panel, a sticky note, a stock watchlist, and your Notion-backed tasks.
+Rainmeter widgets for the Windows desktop, styled after macOS: system use, Apple
+Music, a stock watchlist, notes, your Notion-backed tasks, a Claudbot status panel and
+a clock.
 
 [Rainmeter](https://www.rainmeter.net) is GPL v2 and the skins here are plain
 text `.ini` files — nothing is compiled, and you can read every line of what
@@ -18,7 +19,7 @@ claudbot widgets autostart   # start them now, and at every logon from here on
 ```
 
 Then right-click the Rainmeter tray icon → **Refresh all**, and load
-`Claudbot ▸ Status`, `PostIt`, `Stocks`, `Todo`.
+whichever you want from `Claudbot ▸`.
 
 `claudbot widgets install` is safe to re-run; do it again after moving or
 renaming the Claudbot checkout.
@@ -26,6 +27,30 @@ renaming the Claudbot checkout.
 If you'd rather run the feed in a terminal you can watch, `claudbot widgets`
 does that instead. It also starts automatically as part of `claudbot night`.
 Only one copy ever runs — see [One feed at a time](#one-feed-at-a-time).
+
+---
+
+## The look, and the two newest widgets
+
+**Glass.** Rainmeter can't blur what's behind a skin, but these sit on the desktop layer,
+so that is always the wallpaper. `widgets/native.ps1` blurs it once into `glass.png` and
+each card shows the piece under it (`@Resources/glass.inc`). It follows a drag and a
+wallpaper change. Primary monitor only, and it assumes the wallpaper fit is "Fill".
+
+**Music** shows what Apple Music is playing through Windows' media session, so there is no
+Apple login. Play with nothing loaded opens the app. `CLAUDBOT_MUSIC_APP` in `.env` is a
+regex on the app id, if you ever want another player.
+
+**System** shows CPU, GPU and memory. GPU figures need an NVIDIA card. Temperatures turn
+yellow at 75 °C and red at 85 °C. The CPU temperature is a dash until you run this once
+(it asks for admin, installs the PawnIO driver and one background task):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File widgets\cpu-temp\setup.ps1     # -Uninstall to undo
+```
+
+**Stocks** gets prices from Finnhub. The sparklines and company names are from Yahoo's
+unofficial chart endpoint; if that goes away the prices stay.
 
 ---
 
@@ -62,7 +87,7 @@ skins end up in the wrong place.
 
 Rainmeter restores whichever skins were loaded when it last closed (it keeps an
 `Active=1` line per skin in `Rainmeter.ini`), so the supervisor deliberately
-does **not** force the four Claudbot skins back on. Closing one has to mean
+does **not** force the Claudbot skins back on. Closing one has to mean
 something.
 
 ### Why a VBScript shim is involved
@@ -183,20 +208,15 @@ Cost shows `—` by default. The NIM endpoints these agents run against are
 credit-based, so rather than inventing a dollar figure it stays blank unless you
 opt in with `CLAUDBOT_USAGE_RATE_PER_MTOK` in `.env`.
 
-### Post-it
+### Notes (`PostIt`)
 
 The only widget with no dependency on anything — not the bridge, not Claudbot,
 not the network. Click a line to type on it, right-click to change the colour
 (yellow, pink, blue, green, orange) or clear the note.
 
 Text and colour persist via Rainmeter's own `!WriteKeyValue`, written into the
-installed `PostIt.ini`. That means **your notes live in the installed copy**, so
-`claudbot widgets uninstall` deletes them, and `claudbot widgets install`
-overwrites them. Copy the note out first if it matters.
-
-The paper is drawn with shape meters rather than an image: a two-stop gradient
-for the sheen, three offset translucent rectangles standing in for a blurred
-shadow, and two triangles making the folded corner. No binary assets in the repo.
+installed `PostIt.ini`. `claudbot widgets install` carries them over when it updates
+the skin; `claudbot widgets uninstall` deletes them.
 
 ### Stocks
 
